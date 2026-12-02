@@ -4,6 +4,7 @@ import {
   deleteTicket,
   getTicketById,
   getTicketKpis,
+  getTicketKpisDetail,
   getTickets,
   testEmailConfiguration,
   updateTicket,
@@ -20,6 +21,7 @@ const router = Router();
 router.use(authenticate);
 router.get('/', getTickets);
 router.get('/kpis', getTicketKpis);
+router.get('/kpis/detail', getTicketKpisDetail);
 router.get('/:id', authorizeTicketAccess, getTicketById);
 router.post('/', createTicket);
 router.put('/:id', authorizeTicketAccess, updateTicket);

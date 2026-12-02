@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Download,
   Filter,
   Layers,
   Package,
@@ -7,6 +8,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { toast } from 'react-hot-toast';
 import {
   Bar,
   BarChart,
@@ -26,6 +28,7 @@ import { Spinner } from '../atoms/Spinner';
 import { useAuth } from '../context/AuthContext';
 import { ticketService, userService, type TicketKpisResponse } from '../services/api';
 import type { User } from '../types';
+import { downloadKpiExcel } from '../utils/kpiExcelExport';
 
 const MARCAS = ['Case', 'Dynapac', 'Hitachi', 'Liugong', 'Okada', 'Yanmar'];
 
@@ -100,6 +103,24 @@ function renderPieLabelInside(entry: {
   );
 }
 
+function buildKpiFilterParams(filters: {
+  dateFrom: string;
+  dateTo: string;
+  marca: string;
+  modeloEquipo: string;
+  status: string;
+  technicianId: string;
+}): Parameters<typeof ticketService.getTicketKpis>[0] {
+  const params: Parameters<typeof ticketService.getTicketKpis>[0] = {};
+  if (filters.dateFrom) params.dateFrom = filters.dateFrom;
+  if (filters.dateTo) params.dateTo = filters.dateTo;
+  if (filters.marca) params.marca = filters.marca;
+  if (filters.modeloEquipo.trim()) params.modeloEquipo = filters.modeloEquipo.trim();
+  if (filters.status !== 'all') params.status = filters.status;
+  if (filters.technicianId !== 'all') params.technicianId = filters.technicianId;
+  return params;
+}
+
 export const KPIPage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -112,6 +133,7 @@ export const KPIPage: React.FC = () => {
   const [technicians, setTechnicians] = useState<User[]>([]);
   const [kpis, setKpis] = useState<TicketKpisResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -144,14 +166,16 @@ export const KPIPage: React.FC = () => {
       setIsLoading(true);
       setError(null);
       try {
-        const params: Parameters<typeof ticketService.getTicketKpis>[0] = {};
-        if (dateFrom) params.dateFrom = dateFrom;
-        if (dateTo) params.dateTo = dateTo;
-        if (marca) params.marca = marca;
-        if (modeloEquipo.trim()) params.modeloEquipo = modeloEquipo.trim();
-        if (status !== 'all') params.status = status;
-        if (technicianId !== 'all') params.technicianId = technicianId;
-        const data = await ticketService.getTicketKpis(params);
+        const data = await ticketService.getTicketKpis(
+          buildKpiFilterParams({
+            dateFrom,
+            dateTo,
+            marca,
+            modeloEquipo,
+            status,
+            technicianId,
+          })
+        );
         setKpis(data);
       } catch (err) {
         setError(
@@ -162,7 +186,7 @@ export const KPIPage: React.FC = () => {
       }
     };
 
-    fetchKpis();
+    void fetchKpis();
   }, [user?.role, dateFrom, dateTo, marca, modeloEquipo, status, technicianId]);
 
   const handleApplyFilters = () => {
@@ -176,6 +200,32 @@ export const KPIPage: React.FC = () => {
     setModeloEquipo('');
     setStatus('all');
     setTechnicianId('all');
+  };
+
+  const handleExportExcel = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const detail = await ticketService.getTicketKpisDetail(
+        buildKpiFilterParams({
+          dateFrom,
+          dateTo,
+          marca,
+          modeloEquipo,
+          status,
+          technicianId,
+        })
+      );
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadKpiExcel(detail.rows, `kpis-soporte-remoto-${stamp}.xlsx`);
+      toast.success('Excel de KPIs descargado');
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'No se pudo exportar el Excel de KPIs'
+      );
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   if (user?.role === 'customer') {
@@ -192,7 +242,19 @@ export const KPIPage: React.FC = () => {
 
   return (
     <div className='space-y-6'>
-      <h1 className='text-2xl font-bold'>Indicadores KPI</h1>
+      <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3'>
+        <h1 className='text-2xl font-bold'>Indicadores KPI</h1>
+        <Button
+          type='button'
+          leftIcon={<Download size={16} />}
+          onClick={() => {
+            void handleExportExcel();
+          }}
+          disabled={isExporting || isLoading}
+        >
+          {isExporting ? 'Generando Excel...' : 'Exportar Excel'}
+        </Button>
+      </div>
 
       {/* Filtros */}
       <Card>

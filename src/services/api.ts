@@ -389,6 +389,33 @@ export interface TicketKpisResponse {
   bySistemas: Record<string, number>;
 }
 
+export interface TicketKpiDetailRow {
+  mes: string;
+  tecnicoId: string | null;
+  tecnicoNombre: string;
+  tecnicoEmail: string;
+  ticketId: string;
+  ticketCodigo: string;
+  titulo: string;
+  clienteId: string;
+  clienteNombre: string;
+  clienteEmail: string;
+  fechaApertura: string;
+  fechaCierreORedireccion: string;
+  estado: string;
+  estadoLabel: string;
+  redireccionadoA: string;
+  tiempoAtencionHoras: number | null;
+  marca: string;
+  modelo: string;
+  serial: string;
+}
+
+export interface TicketKpisDetailResponse {
+  rows: TicketKpiDetailRow[];
+  generatedAt: string;
+}
+
 export type CreateTicketData = Omit<
   Ticket,
   'id' | 'createdAt' | 'updatedAt'
@@ -465,6 +492,24 @@ export const ticketService = {
       search.set('technicianId', params.technicianId);
     const query = search.toString();
     const url = query ? `/api/tickets/kpis?${query}` : '/api/tickets/kpis';
+    const data = await apiCall(url);
+    return data;
+  },
+  getTicketKpisDetail: async (
+    params: GetTicketKpisParams
+  ): Promise<TicketKpisDetailResponse> => {
+    const search = new URLSearchParams();
+    if (params.dateFrom) search.set('dateFrom', params.dateFrom);
+    if (params.dateTo) search.set('dateTo', params.dateTo);
+    if (params.marca) search.set('marca', params.marca);
+    if (params.modeloEquipo) search.set('modeloEquipo', params.modeloEquipo);
+    if (params.status) search.set('status', params.status);
+    if (params.technicianId && params.technicianId !== 'all')
+      search.set('technicianId', params.technicianId);
+    const query = search.toString();
+    const url = query
+      ? `/api/tickets/kpis/detail?${query}`
+      : '/api/tickets/kpis/detail';
     const data = await apiCall(url);
     return data;
   },

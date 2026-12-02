@@ -142,6 +142,118 @@ export const getTicketKpis = async (req: Request, res: Response) => {
   }
 };
 
+function formatBogotaDate(value: Date | string | null | undefined): string {
+  if (!value) return '';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('es-CO', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
+function formatMonthKey(value: Date | string | null | undefined): string {
+  if (!value) return '';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(d);
+  const year = parts.find(p => p.type === 'year')?.value ?? '';
+  const month = parts.find(p => p.type === 'month')?.value ?? '';
+  return year && month ? `${year}-${month}` : '';
+}
+
+function minutesToHoursNumber(minutes: number | null | undefined): number | null {
+  if (minutes == null || !Number.isFinite(minutes) || minutes <= 0) return null;
+  return Math.round((minutes / 60) * 100) / 100;
+}
+
+function resolveCloseOrRedirectDate(ticket: Ticket): Date | null {
+  if (ticket.closedAt) return ticket.closedAt;
+  if (ticket.resolvedAt) return ticket.resolvedAt;
+  if (
+    ticket.status === 'closed' ||
+    ticket.status === 'redirected' ||
+    ticket.status === 'resolved'
+  ) {
+    return ticket.updatedAt ?? null;
+  }
+  return null;
+}
+
+const KPI_STATUS_LABELS: Record<string, string> = {
+  open: 'Abierto',
+  in_progress: 'En progreso',
+  redirected: 'Redireccionado',
+  resolved: 'Resuelto',
+  closed: 'Cerrado',
+  cancelled: 'Cancelado',
+};
+
+/**
+ * Detalle KPI para Excel: técnico, mes, cliente, fechas, duración, marca/modelo, redirección.
+ */
+export const getTicketKpisDetail = async (req: Request, res: Response) => {
+  try {
+    const user = req.user as { id: string; role: string };
+    if (user.role === 'customer') {
+      return res.status(403).json({ message: 'No autorizado para exportar indicadores KPI' });
+    }
+
+    const where = buildKpiWhereClause(req.query as Record<string, unknown>);
+    const tickets = await Ticket.findAll({
+      where,
+      include: [
+        { model: User, as: 'customer', attributes: ['id', 'name', 'email'] },
+        { model: User, as: 'technician', attributes: ['id', 'name', 'email'] },
+      ],
+      order: [['createdAt', 'DESC']],
+    });
+
+    const rows = tickets.map(ticket => {
+      const withRels = ticket as TicketWithRelations;
+      const closeDate = resolveCloseOrRedirectDate(ticket);
+      const technicianName = withRels.technician?.name?.trim() || 'Sin asignar';
+      const hours = minutesToHoursNumber(ticket.actualTime);
+      return {
+        mes: formatMonthKey(ticket.createdAt),
+        tecnicoId: withRels.technician?.id ?? null,
+        tecnicoNombre: technicianName,
+        tecnicoEmail: withRels.technician?.email ?? '',
+        ticketId: ticket.id,
+        ticketCodigo: ticket.id.substring(0, 8).toUpperCase(),
+        titulo: ticket.title,
+        clienteId: withRels.customer?.id ?? ticket.customerId,
+        clienteNombre: withRels.customer?.name?.trim() || 'Cliente desconocido',
+        clienteEmail: withRels.customer?.email ?? '',
+        fechaApertura: formatBogotaDate(ticket.createdAt),
+        fechaCierreORedireccion: formatBogotaDate(closeDate),
+        estado: ticket.status,
+        estadoLabel: KPI_STATUS_LABELS[ticket.status] ?? ticket.status,
+        redireccionadoA:
+          ticket.status === 'redirected' ? technicianName : '',
+        tiempoAtencionHoras: hours,
+        marca: (ticket.marca || '').trim(),
+        modelo: (ticket.modeloEquipo || '').trim(),
+        serial: (ticket.serial || '').trim(),
+      };
+    });
+
+    return res.json({ rows, generatedAt: new Date().toISOString() });
+  } catch (error) {
+    logger.error('Error al obtener detalle KPI de tickets:', error);
+    res.status(500).json({ message: 'Error interno del servidor' });
+  }
+};
+
 export const getTicketById = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
@@ -676,6 +788,15 @@ function buildTicketUpdateData(
   updateData.status = (body.status ?? ticket.status) as TicketStatus;
   updateData.priority = (body.priority ?? ticket.priority) as TicketPriority;
   updateData.technicianId = body.technicianId ?? ticket.technicianId ?? undefined;
+  if (body.status && body.status !== ticket.status) {
+    if (body.status === 'resolved') {
+      updateData.resolvedAt = new Date();
+    }
+    if (body.status === 'closed') {
+      updateData.closedAt = new Date();
+      if (!ticket.resolvedAt) updateData.resolvedAt = new Date();
+    }
+  }
   if (Array.isArray(body.sistemas)) {
     updateData.sistemas = body.sistemas.filter(
       (s): s is string => typeof s === 'string' && s.trim() !== ''
